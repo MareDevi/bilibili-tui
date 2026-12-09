@@ -137,14 +137,14 @@ brew install maredevi/tap/bilibili-tui
 
 ### 从源码构建
 
-需要 Rust stable（2024 edition）。Linux 还需要 C 链接器、`pkg-config` 与 OpenSSL 开发包。
+需要 Rust stable（2024 edition）。Linux 还需要 C 链接器。
 
 ```bash
 # Debian / Ubuntu
-sudo apt install build-essential pkg-config libssl-dev
+sudo apt install build-essential
 
 # Arch Linux
-sudo pacman -S base-devel pkgconf openssl
+sudo pacman -S base-devel
 
 # macOS
 xcode-select --install

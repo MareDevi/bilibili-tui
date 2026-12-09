@@ -31,7 +31,7 @@ serde_json = "1.0.154"
 scraper = "0.29.0"
 tokio = { version = "1.54.1", features = ["full"] }
 tokio-util = { version = "0.7.20", features = ["rt"] }
-tokio-tungstenite = { version = "0.30.0", features = ["native-tls"] }
+tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-native-roots"] }
 tui-qrcode = { version = "0.2.7", default-features = false }
 
 [profile.release]
