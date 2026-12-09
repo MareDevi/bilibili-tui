@@ -28,3 +28,6 @@ rustc-ice-*.txt
 # Nix
 result
 .direnv/
+
+#paseo
+paseo.json
