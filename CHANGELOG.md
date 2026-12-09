@@ -1,3 +1,25 @@
+## [1.1.1] - 2026-12-09
+
+### 🚀 Features
+
+- *(bangumi)* Complete season detail, section, and review API models
+- *(bangumi)* Enrich detail metadata, status badges, seasons, and comments
+- *(bangumi)* Add season index, parameterized rank, and timeline APIs
+- *(bangumi)* Build three-tab bangumi page with filters, timeline, and index
+- *(search)* Add media_bangumi and media_ft search tabs
+- *(player)* Report bangumi playback watch start and heartbeats
+
+### 🐛 Bug Fixes
+
+- *(dynamic)* Resolve video aid and basic comment targets for comments
+
+### 🚜 Refactor
+
+- *(bangumi)* Align three views with home two-pane layout
+
+### 📚 Documentation
+
+- *(readme)* Rewrite README with new screenshots
 ## [1.1.0] - 2026-11-24
 
 ### 🚀 Features
@@ -8,7 +30,7 @@
 ### 🐛 Bug Fixes
 
 - *(navigation)* Keep own space in the minimal sidebar tab cycle
-- *(release)* Build Apple Silicon artifacts on the supported `macos-15` runner.
+- *(release)* Use macOS 15 for Apple Silicon
 
 ### ⚙️ Miscellaneous Tasks
 
