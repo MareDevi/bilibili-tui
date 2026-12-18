@@ -1576,8 +1576,15 @@ impl ApiClient {
     }
 
     /// Get danmu info for WebSocket connection
-    pub async fn get_danmu_info(&self, room_id: i64) -> Result<super::live_ws::DanmuInfoData> {
+    pub async fn get_danmu_info(
+        &self,
+        room_id: i64,
+        buvid: &str,
+    ) -> Result<super::live_ws::DanmuInfoData> {
         let base_url = "https://api.live.bilibili.com/xlive/web-room/v1/index/getDanmuInfo";
+
+        let cookies =
+            live_danmu_cookies(self.cookies.read().expect("cookies lock").as_deref(), buvid);
 
         // WBI signature is REQUIRED since 2025-05-26
         self.ensure_wbi_keys().await?;
@@ -1610,10 +1617,7 @@ impl ApiClient {
 
             let url = build_signed_url(&keys);
 
-            let mut req = self.client.get(&url);
-            if let Some(ref cookies) = *self.cookies.read().expect("cookies lock") {
-                req = req.header(COOKIE, cookies.as_str());
-            }
+            let req = self.client.get(&url).header(COOKIE, cookies.as_str());
 
             let resp = req.send().await?.error_for_status()?;
             let resp_text = resp.text().await?;
@@ -1648,6 +1652,7 @@ impl ApiClient {
             .as_ref()
             .and_then(|data| data.get("b_3"))
             .and_then(|value| value.as_str())
+            .filter(|value| !value.is_empty())
             .map(ToOwned::to_owned)
             .ok_or_else(|| anyhow!("buvid3 响应为空"))
     }
@@ -1681,6 +1686,13 @@ impl ApiClient {
         api_resp.data.ok_or_else(|| anyhow::anyhow!("响应无数据"))
     }
 }
+fn live_danmu_cookies(cookies: Option<&str>, buvid: &str) -> String {
+    match cookies {
+        Some(cookies) => format!("{cookies}; buvid3={buvid}"),
+        None => format!("buvid3={buvid}"),
+    }
+}
+
 fn parse_home_videos(items: Vec<serde_json::Value>) -> Vec<super::recommend::VideoItem> {
     items
         .into_iter()
@@ -1703,9 +1715,18 @@ impl Default for ApiClient {
 
 #[cfg(test)]
 mod live_contract_tests {
-    use super::{ApiClient, timeline_window};
+    use super::{ApiClient, live_danmu_cookies, timeline_window};
     use crate::api::bangumi::{BangumiRankDay, BangumiSeasonType, SeasonIndexSort, TimelineType};
     use crate::api::space::SpaceVideoOrder;
+
+    #[test]
+    fn live_danmu_token_request_includes_device_cookie_for_all_sessions() {
+        assert_eq!(live_danmu_cookies(None, "device"), "buvid3=device");
+        assert_eq!(
+            live_danmu_cookies(Some("SESSDATA=test; DedeUserID=1"), "device"),
+            "SESSDATA=test; DedeUserID=1; buvid3=device"
+        );
+    }
     use crate::storage::VideoQuality;
 
     #[test]
