@@ -227,8 +227,8 @@ impl ApiClient {
         Ok(value)
     }
 
-    /// Make a POST request with form data
-    pub async fn post<T: for<'de> Deserialize<'de>>(
+    /// Make a POST request with form data and return the raw API envelope.
+    async fn post_raw<T: for<'de> Deserialize<'de>>(
         &self,
         url: &str,
         form_data: Vec<(&str, String)>,
@@ -270,6 +270,16 @@ impl ApiClient {
         req = req.form(&params);
         let resp = req.send().await?.error_for_status()?;
         let api_resp: ApiResponse<T> = resp.json().await?;
+        Ok(api_resp)
+    }
+
+    /// Make a POST request with form data
+    pub async fn post<T: for<'de> Deserialize<'de>>(
+        &self,
+        url: &str,
+        form_data: Vec<(&str, String)>,
+    ) -> Result<ApiResponse<T>> {
+        let api_resp = self.post_raw(url, form_data).await?;
         if api_resp.code != 0 {
             return Err(anyhow!(
                 "API error ({}): {}",
@@ -695,13 +705,146 @@ impl ApiClient {
         );
         let resp: ApiResponse<super::favorite::FavoriteFolderData> = self.get(&url).await?;
         if resp.code != 0 {
-            return Err(anyhow!(
-                "favorite folders API error {}: {}",
+            return Err(format_favorite_api_error(
+                "favorite folders",
                 resp.code,
-                resp.message
+                &resp.message,
             ));
         }
         Ok(resp.data.map(|data| data.list).unwrap_or_default())
+    }
+
+    /// List favorite folders created by `owner_mid`, annotated with `fav_state`
+    /// indicating whether video `aid` is currently in each folder.
+    pub async fn get_favorite_folders_for_video(
+        &self,
+        owner_mid: i64,
+        aid: i64,
+    ) -> Result<Vec<super::favorite::FavoriteFolder>> {
+        let url = format!(
+            "{}/x/v3/fav/folder/created/list-all?up_mid={owner_mid}&rid={aid}&type=2",
+            BilibiliApiDomain::Main.as_str()
+        );
+        let resp: ApiResponse<super::favorite::FavoriteFolderData> = self.get(&url).await?;
+        if resp.code != 0 {
+            return Err(format_favorite_api_error(
+                "favorite folders for video",
+                resp.code,
+                &resp.message,
+            ));
+        }
+        Ok(resp.data.map(|data| data.list).unwrap_or_default())
+    }
+
+    /// Fetch metadata (including `title`, `intro`, and `attr`) for a favorite folder.
+    pub async fn get_favorite_folder_info(
+        &self,
+        media_id: i64,
+    ) -> Result<super::favorite::FavoriteInfo> {
+        let url = format!(
+            "{}/x/v3/fav/folder/info?media_id={media_id}",
+            BilibiliApiDomain::Main.as_str()
+        );
+        let resp: ApiResponse<super::favorite::FavoriteInfo> = self.get(&url).await?;
+        if resp.code != 0 {
+            return Err(format_favorite_api_error(
+                "favorite folder info",
+                resp.code,
+                &resp.message,
+            ));
+        }
+        resp.data
+            .ok_or_else(|| anyhow!("favorite folder info response has no data"))
+    }
+
+    /// Add or remove a video (`aid`) across multiple created favorite folders.
+    pub async fn deal_favorite_resource(
+        &self,
+        aid: i64,
+        add_media_ids: &[i64],
+        del_media_ids: &[i64],
+    ) -> Result<super::favorite::FavoriteDealData> {
+        let url = self.build_url(BilibiliApiDomain::Main, "/x/v3/fav/resource/deal");
+        let resp: ApiResponse<super::favorite::FavoriteDealData> = self
+            .post_raw(
+                &url,
+                vec![
+                    ("rid", aid.to_string()),
+                    ("type", "2".to_string()),
+                    ("add_media_ids", format_favorite_media_ids(add_media_ids)),
+                    ("del_media_ids", format_favorite_media_ids(del_media_ids)),
+                    ("platform", "web".to_string()),
+                ],
+            )
+            .await?;
+        if resp.code != 0 {
+            return Err(format_favorite_api_error(
+                "deal favorite resource",
+                resp.code,
+                &resp.message,
+            ));
+        }
+        Ok(resp.data.unwrap_or_default())
+    }
+
+    /// Create a new favorite folder for the logged-in user.
+    pub async fn create_favorite_folder(
+        &self,
+        title: &str,
+        intro: &str,
+        privacy: bool,
+    ) -> Result<super::favorite::FavoriteFolderMutationData> {
+        let url = self.build_url(BilibiliApiDomain::Main, "/x/v3/fav/folder/add");
+        let resp: ApiResponse<super::favorite::FavoriteFolderMutationData> = self
+            .post_raw(
+                &url,
+                vec![
+                    ("title", title.to_string()),
+                    ("intro", intro.to_string()),
+                    ("privacy", if privacy { "1" } else { "0" }.to_string()),
+                ],
+            )
+            .await?;
+        if resp.code != 0 {
+            return Err(format_favorite_api_error(
+                "create favorite folder",
+                resp.code,
+                &resp.message,
+            ));
+        }
+        resp.data
+            .ok_or_else(|| anyhow!("create favorite folder response has no data"))
+    }
+
+    /// Edit metadata of an existing favorite folder owned by the logged-in user.
+    pub async fn edit_favorite_folder(
+        &self,
+        media_id: i64,
+        title: &str,
+        intro: &str,
+        privacy: bool,
+    ) -> Result<super::favorite::FavoriteFolderMutationData> {
+        let url = self.build_url(BilibiliApiDomain::Main, "/x/v3/fav/folder/edit");
+        let resp: ApiResponse<super::favorite::FavoriteFolderMutationData> = self
+            .post_raw(
+                &url,
+                vec![
+                    ("media_id", media_id.to_string()),
+                    ("title", title.to_string()),
+                    ("intro", intro.to_string()),
+                    ("privacy", if privacy { "1" } else { "0" }.to_string()),
+                ],
+            )
+            .await?;
+        if resp.code != 0 {
+            return Err(format_favorite_api_error(
+                "edit favorite folder",
+                resp.code,
+                &resp.message,
+            ));
+        }
+        resp.data
+            .ok_or_else(|| anyhow!("edit favorite folder response has no data"))
     }
 
     /// Load one page of a favorite folder in the folder's web order.
@@ -1707,6 +1850,30 @@ fn timeline_window(before: u8, after: u8) -> (u8, u8) {
     (before.min(7), after.min(7))
 }
 
+fn format_favorite_media_ids(ids: &[i64]) -> String {
+    ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
+}
+
+fn format_favorite_api_error(operation: &str, code: i32, message: &str) -> anyhow::Error {
+    let reason = match code {
+        -101 => "账号未登录或登录已失效",
+        -111 => "登录校验失败，请重新登录",
+        -400 => "请求参数无效",
+        -403 => "访问权限不足",
+        11002 => "收藏夹标题或参数不合法",
+        11010 => "目标收藏夹或视频不存在",
+        11021 => "收藏夹操作受限或数量已达上限",
+        _ => {
+            let trimmed = message.trim();
+            if !trimmed.is_empty() && trimmed != "0" {
+                return anyhow!("{operation} API error ({code}): {trimmed}");
+            }
+            return anyhow!("{operation} API error ({code})");
+        }
+    };
+    anyhow!("{reason} (code {code})")
+}
+
 impl Default for ApiClient {
     fn default() -> Self {
         Self::new()
@@ -1715,7 +1882,10 @@ impl Default for ApiClient {
 
 #[cfg(test)]
 mod live_contract_tests {
-    use super::{ApiClient, live_danmu_cookies, timeline_window};
+    use super::{
+        ApiClient, format_favorite_api_error, format_favorite_media_ids, live_danmu_cookies,
+        timeline_window,
+    };
     use crate::api::bangumi::{BangumiRankDay, BangumiSeasonType, SeasonIndexSort, TimelineType};
     use crate::api::space::SpaceVideoOrder;
 
@@ -1766,6 +1936,42 @@ mod live_contract_tests {
         });
         let playurl = ApiClient::parse_bangumi_play_url(&value).unwrap();
         assert_eq!(playurl.dash.video[0].id, 80);
+    }
+
+    #[test]
+    fn favorite_media_ids_format_as_comma_separated_list() {
+        assert_eq!(format_favorite_media_ids(&[]), "");
+        assert_eq!(format_favorite_media_ids(&[12345]), "12345");
+        assert_eq!(format_favorite_media_ids(&[101, 202, 303]), "101,202,303");
+    }
+
+    #[test]
+    fn favorite_api_error_maps_known_codes_without_leaking_secrets() {
+        for (code, expected_fragment) in [
+            (-101, "未登录"),
+            (-111, "校验失败"),
+            (-400, "参数无效"),
+            (-403, "权限不足"),
+            (11002, "不合法"),
+            (11010, "不存在"),
+            (11021, "受限"),
+        ] {
+            let err = format_favorite_api_error("deal favorite resource", code, "SESSDATA=secret")
+                .to_string();
+            assert!(
+                err.contains(expected_fragment),
+                "code {code} error `{err}` should contain `{expected_fragment}`"
+            );
+            assert!(
+                !err.contains("SESSDATA"),
+                "code {code} error `{err}` must not leak raw message secrets"
+            );
+        }
+
+        let unknown =
+            format_favorite_api_error("deal favorite resource", 72010017, "参数错误").to_string();
+        assert!(unknown.contains("72010017"));
+        assert!(unknown.contains("参数错误"));
     }
 
     #[tokio::test]
