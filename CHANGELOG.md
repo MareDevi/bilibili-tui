@@ -1,3 +1,20 @@
+## [1.1.2] - 2026-12-21
+
+### 🚀 Features
+
+- *(api)* Add favorite folder write and video fav-state APIs
+- *(app)* Wire favorite read/write commands, events, and req_id guards
+- *(ui)* Add favorite picker modal to video detail page
+- *(ui)* Support creating, editing favorite folders and resource management
+
+### 🐛 Bug Fixes
+
+- *(live)* Switch websocket TLS backend to rustls
+- *(live)* Include buvid3 in danmaku token requests
+
+### ⚙️ Miscellaneous Tasks
+
+- Ignore paseo.json
 ## [1.1.1] - 2026-12-09
 
 ### 🚀 Features
