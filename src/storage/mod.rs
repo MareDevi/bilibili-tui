@@ -105,6 +105,7 @@ pub struct Keybindings {
     pub play: String,
     pub open_settings: String,
     pub search_focus: String,
+    pub favorite: String,
 
     // Comments
     pub comment: String,
@@ -146,6 +147,7 @@ impl Default for Keybindings {
             play: "p".to_string(),
             open_settings: "s".to_string(),
             search_focus: "/".to_string(),
+            favorite: "f".to_string(),
 
             // Comments
             comment: "c".to_string(),
@@ -305,6 +307,10 @@ impl Keybindings {
         self.matches(&self.search_focus, key) || key == KeyCode::Char('i')
     }
 
+    pub fn matches_favorite(&self, key: KeyCode) -> bool {
+        self.matches(&self.favorite, key)
+    }
+
     pub fn matches_section_prev(&self, key: KeyCode) -> bool {
         self.matches(&self.section_prev, key)
     }
@@ -386,6 +392,8 @@ impl Keybindings {
             // Dynamic page
             ("上一UP", &self.up_prev),
             ("下一UP", &self.up_next),
+            // Favorite
+            ("收藏", &self.favorite),
         ]
     }
 
@@ -423,6 +431,8 @@ impl Keybindings {
             // Dynamic page
             23 => self.up_prev = new_key,
             24 => self.up_next = new_key,
+            // Favorite
+            25 => self.favorite = new_key,
             _ => {}
         }
     }
@@ -722,5 +732,24 @@ mod config_tests {
         } else {
             assert_eq!(font, "Noto Sans CJK SC");
         }
+    }
+
+    #[test]
+    fn legacy_keybindings_default_favorite_and_round_trip() {
+        let legacy: Keybindings = serde_json::from_value(serde_json::json!({
+            "quit": "q",
+            "play": "p"
+        }))
+        .expect("legacy keybindings without favorite field");
+        assert_eq!(legacy.favorite, "f");
+        assert!(legacy.matches_favorite(KeyCode::Char('f')));
+
+        let mut custom = Keybindings::default();
+        custom.update_by_index(25, "b".to_string());
+        assert_eq!(custom.favorite, "b");
+        let restored: Keybindings =
+            serde_json::from_str(&serde_json::to_string(&custom).unwrap()).unwrap();
+        assert_eq!(restored.favorite, "b");
+        assert!(restored.matches_favorite(KeyCode::Char('b')));
     }
 }

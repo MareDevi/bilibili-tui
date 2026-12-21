@@ -28,8 +28,12 @@ impl App {
             }
             Page::History(page) => page.apply_load_more_error(msg),
             Page::VideoDetail(page) => {
-                page.error_message = Some(msg);
-                page.loading = false;
+                if page.favorite_picker.is_some() {
+                    page.apply_favorite_picker_error(msg);
+                } else {
+                    page.error_message = Some(msg);
+                    page.loading = false;
+                }
             }
             Page::DynamicDetail(page) => {
                 page.error_message = Some(msg);

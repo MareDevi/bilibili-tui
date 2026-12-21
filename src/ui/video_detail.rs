@@ -4,6 +4,7 @@ use super::video_card::{VideoCard, VideoCardGrid};
 use super::{Component, Theme, shortcut_footer};
 use crate::api::client::ApiClient;
 use crate::api::comment::CommentItem;
+use crate::api::favorite::FavoriteFolder;
 use crate::api::video::{RelatedVideoItem, VideoInfo};
 use crate::application::AppAction;
 use crate::storage::Keybindings;
@@ -14,6 +15,278 @@ use ratatui::{
 };
 use std::collections::HashSet;
 use std::time::Instant;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FavoritePickerState {
+    Loading,
+    Ready,
+    Submitting,
+    Error(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct FavoritePicker {
+    pub aid: i64,
+    pub title: String,
+    pub state: FavoritePickerState,
+    pub folders: Vec<FavoriteFolder>,
+    pub initial_selected: HashSet<i64>,
+    pub selected: HashSet<i64>,
+    pub cursor: usize,
+    pub submit_error: Option<String>,
+}
+
+impl FavoritePicker {
+    pub fn loading(aid: i64, title: String) -> Self {
+        Self {
+            aid,
+            title,
+            state: FavoritePickerState::Loading,
+            folders: Vec::new(),
+            initial_selected: HashSet::new(),
+            selected: HashSet::new(),
+            cursor: 0,
+            submit_error: None,
+        }
+    }
+
+    pub fn apply_loaded(&mut self, folders: Vec<FavoriteFolder>) {
+        self.initial_selected = folders
+            .iter()
+            .filter(|folder| folder.is_favorited())
+            .map(|folder| folder.id)
+            .collect();
+        self.selected = self.initial_selected.clone();
+        self.folders = folders;
+        self.cursor = 0;
+        self.submit_error = None;
+        self.state = FavoritePickerState::Ready;
+    }
+
+    pub fn apply_load_error(&mut self, error: String) {
+        self.state = FavoritePickerState::Error(error);
+    }
+
+    pub fn apply_submit_error(&mut self, error: String) {
+        self.submit_error = Some(error);
+        self.state = FavoritePickerState::Ready;
+    }
+
+    pub fn diff(&self) -> (Vec<i64>, Vec<i64>) {
+        let mut add_media_ids = Vec::new();
+        let mut del_media_ids = Vec::new();
+        for folder in &self.folders {
+            let was = self.initial_selected.contains(&folder.id);
+            let now = self.selected.contains(&folder.id);
+            if !was && now {
+                add_media_ids.push(folder.id);
+            } else if was && !now {
+                del_media_ids.push(folder.id);
+            }
+        }
+        (add_media_ids, del_media_ids)
+    }
+
+    pub fn handle_input(&mut self, key: KeyCode, keys: &Keybindings) -> FavoritePickerKeyResult {
+        if key == KeyCode::Esc || keys.matches_back(key) {
+            return FavoritePickerKeyResult::Close;
+        }
+        if self.state != FavoritePickerState::Ready {
+            return FavoritePickerKeyResult::Handled;
+        }
+        if keys.matches_up(key) {
+            if self.cursor > 0 {
+                self.cursor -= 1;
+            }
+            return FavoritePickerKeyResult::Handled;
+        }
+        if keys.matches_down(key) {
+            if self.cursor + 1 < self.folders.len() {
+                self.cursor += 1;
+            }
+            return FavoritePickerKeyResult::Handled;
+        }
+        if key == KeyCode::Char(' ') {
+            if let Some(folder) = self.folders.get(self.cursor) {
+                if !self.selected.remove(&folder.id) {
+                    self.selected.insert(folder.id);
+                }
+                self.submit_error = None;
+            }
+            return FavoritePickerKeyResult::Handled;
+        }
+        if key == KeyCode::Enter || keys.matches_confirm(key) {
+            let (add_media_ids, del_media_ids) = self.diff();
+            if add_media_ids.is_empty() && del_media_ids.is_empty() {
+                return FavoritePickerKeyResult::Close;
+            }
+            self.submit_error = None;
+            self.state = FavoritePickerState::Submitting;
+            return FavoritePickerKeyResult::Submit {
+                aid: self.aid,
+                add_media_ids,
+                del_media_ids,
+            };
+        }
+        FavoritePickerKeyResult::Handled
+    }
+
+    pub fn render(&self, frame: &mut Frame, area: Rect, theme: &Theme, keys: &Keybindings) {
+        let popup_width = area.width.saturating_sub(8).clamp(36, 68);
+        let popup_height = area.height.saturating_sub(6).clamp(10, 22);
+        let popup = Rect {
+            x: area.x + area.width.saturating_sub(popup_width) / 2,
+            y: area.y + area.height.saturating_sub(popup_height) / 2,
+            width: popup_width,
+            height: popup_height,
+        };
+
+        frame.render_widget(Clear, popup);
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(theme.bilibili_pink))
+            .title(Span::styled(
+                format!(" ⭐ 收藏到收藏夹 · {} ", truncate_str(&self.title, 28)),
+                Style::default()
+                    .fg(theme.bilibili_pink)
+                    .add_modifier(Modifier::BOLD),
+            ));
+        let inner = block.inner(popup);
+        frame.render_widget(block, popup);
+
+        let sections = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Min(3),
+                Constraint::Length(1),
+                Constraint::Length(1),
+            ])
+            .split(inner);
+
+        match &self.state {
+            FavoritePickerState::Loading => {
+                frame.render_widget(
+                    Paragraph::new("⏳ 正在加载收藏夹列表...")
+                        .style(Style::default().fg(theme.warning))
+                        .alignment(Alignment::Center),
+                    sections[0],
+                );
+            }
+            FavoritePickerState::Error(error) => {
+                frame.render_widget(
+                    Paragraph::new(format!("❌ {error}"))
+                        .style(Style::default().fg(theme.error))
+                        .alignment(Alignment::Center)
+                        .wrap(Wrap { trim: true }),
+                    sections[0],
+                );
+            }
+            FavoritePickerState::Ready | FavoritePickerState::Submitting => {
+                if self.folders.is_empty() {
+                    frame.render_widget(
+                        Paragraph::new("暂无收藏夹")
+                            .style(Style::default().fg(theme.fg_secondary))
+                            .alignment(Alignment::Center),
+                        sections[0],
+                    );
+                } else {
+                    let visible = sections[0].height as usize;
+                    let scroll = if self.cursor >= visible && visible > 0 {
+                        self.cursor - visible + 1
+                    } else {
+                        0
+                    };
+                    let items: Vec<ListItem> = self
+                        .folders
+                        .iter()
+                        .enumerate()
+                        .skip(scroll)
+                        .take(visible.max(1))
+                        .map(|(idx, folder)| {
+                            let checked = if self.selected.contains(&folder.id) {
+                                "[x]"
+                            } else {
+                                "[ ]"
+                            };
+                            let visibility = if folder.is_private() {
+                                "私密"
+                            } else {
+                                "公开"
+                            };
+                            let prefix = if idx == self.cursor { "▶ " } else { "  " };
+                            let style = if idx == self.cursor {
+                                Style::default()
+                                    .fg(theme.bilibili_pink)
+                                    .add_modifier(Modifier::BOLD)
+                            } else {
+                                Style::default().fg(theme.fg_primary)
+                            };
+                            ListItem::new(Line::from(vec![
+                                Span::styled(format!("{prefix}{checked} "), style),
+                                Span::styled(folder.title.as_str(), style),
+                                Span::styled(
+                                    format!(
+                                        "  ({} · {})",
+                                        folder.media_count.unwrap_or_default(),
+                                        visibility
+                                    ),
+                                    Style::default().fg(theme.fg_muted),
+                                ),
+                            ]))
+                        })
+                        .collect();
+                    frame.render_widget(List::new(items), sections[0]);
+                }
+            }
+        }
+
+        if self.state == FavoritePickerState::Submitting {
+            frame.render_widget(
+                Paragraph::new("⏳ 正在提交收藏变更...")
+                    .style(Style::default().fg(theme.warning))
+                    .alignment(Alignment::Center),
+                sections[1],
+            );
+        } else if let Some(error) = &self.submit_error {
+            frame.render_widget(
+                Paragraph::new(format!("❌ {error}"))
+                    .style(Style::default().fg(theme.error))
+                    .alignment(Alignment::Center),
+                sections[1],
+            );
+        }
+
+        let footer = shortcut_footer(
+            theme,
+            [
+                (
+                    format!("{}/{}", keys.nav_up, keys.nav_down),
+                    "移动".into(),
+                    theme.fg_accent,
+                ),
+                ("Space".into(), "勾选".into(), theme.fg_accent),
+                (keys.confirm.clone(), "确认".into(), theme.success),
+                (keys.back.clone(), "取消".into(), theme.info),
+            ],
+        );
+        frame.render_widget(
+            Paragraph::new(footer).alignment(Alignment::Center),
+            sections[2],
+        );
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FavoritePickerKeyResult {
+    Handled,
+    Close,
+    Submit {
+        aid: i64,
+        add_media_ids: Vec<i64>,
+        del_media_ids: Vec<i64>,
+    },
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum DetailFocus {
@@ -51,6 +324,7 @@ pub struct VideoDetailPage {
     /// Scroll position in episode list
     pub episode_scroll: usize,
     pub auto_play_pending: bool,
+    pub favorite_picker: Option<FavoritePicker>,
 }
 
 impl VideoDetailPage {
@@ -86,6 +360,51 @@ impl VideoDetailPage {
             current_page_index: 0,
             episode_scroll: 0,
             auto_play_pending: true,
+            favorite_picker: None,
+        }
+    }
+
+    pub fn open_favorite_picker(&mut self) -> Option<AppAction> {
+        if self.aid <= 0 {
+            return None;
+        }
+        let title = self
+            .video_info
+            .as_ref()
+            .map(|info| info.title.clone())
+            .unwrap_or_else(|| self.bvid.clone());
+        self.favorite_picker = Some(FavoritePicker::loading(self.aid, title.clone()));
+        Some(AppAction::OpenFavoritePicker {
+            aid: self.aid,
+            title,
+        })
+    }
+
+    pub fn apply_favorite_picker_loaded(&mut self, folders: Vec<FavoriteFolder>) {
+        if let Some(picker) = &mut self.favorite_picker {
+            picker.apply_loaded(folders);
+        }
+    }
+
+    pub fn apply_favorite_picker_error(&mut self, error: String) {
+        if let Some(picker) = &mut self.favorite_picker {
+            picker.apply_load_error(error);
+        } else {
+            self.loading = false;
+            self.error_message = Some(error);
+        }
+    }
+
+    pub fn apply_favorite_deal_submitted(&mut self) {
+        self.favorite_picker = None;
+    }
+
+    pub fn apply_favorite_deal_error(&mut self, error: String) {
+        if let Some(picker) = &mut self.favorite_picker {
+            picker.apply_submit_error(error);
+        } else {
+            self.loading = false;
+            self.error_message = Some(error);
         }
     }
 
@@ -765,6 +1084,7 @@ impl Component for VideoDetailPage {
                     (keys.confirm.clone(), "点赞/选择".into(), theme.success),
                     (keys.comment.clone(), "评论".into(), theme.info),
                     (keys.toggle_replies.clone(), "回复".into(), theme.info),
+                    (keys.favorite.clone(), "收藏".into(), theme.fg_accent),
                     (keys.play.clone(), "播放".into(), theme.success),
                     (keys.back.clone(), "返回".into(), theme.info),
                 ],
@@ -772,6 +1092,10 @@ impl Component for VideoDetailPage {
         };
         let help = Paragraph::new(help).alignment(Alignment::Center);
         frame.render_widget(help, help_chunk);
+
+        if let Some(picker) = &self.favorite_picker {
+            picker.render(frame, area, theme, keys);
+        }
     }
 
     fn handle_input(
@@ -779,6 +1103,25 @@ impl Component for VideoDetailPage {
         key: KeyCode,
         keys: &crate::storage::Keybindings,
     ) -> Option<AppAction> {
+        if let Some(picker) = &mut self.favorite_picker {
+            return match picker.handle_input(key, keys) {
+                FavoritePickerKeyResult::Handled => Some(AppAction::None),
+                FavoritePickerKeyResult::Close => {
+                    self.favorite_picker = None;
+                    Some(AppAction::None)
+                }
+                FavoritePickerKeyResult::Submit {
+                    aid,
+                    add_media_ids,
+                    del_media_ids,
+                } => Some(AppAction::SubmitFavoriteDeal {
+                    aid,
+                    add_media_ids,
+                    del_media_ids,
+                }),
+            };
+        }
+
         // Handle input mode for adding comments
         if self.input_mode {
             match key {
@@ -823,6 +1166,9 @@ impl Component for VideoDetailPage {
         }
         if keys.matches_play(key) {
             return Some(self.play_action());
+        }
+        if keys.matches_favorite(key) {
+            return self.open_favorite_picker().or(Some(AppAction::None));
         }
         if keys.matches_comment(key) {
             // Enter comment input mode
@@ -962,7 +1308,7 @@ impl Component for VideoDetailPage {
     }
 
     fn handle_mouse(&mut self, event: MouseEvent, area: Rect) -> Option<AppAction> {
-        if self.input_mode {
+        if self.input_mode || self.favorite_picker.is_some() {
             return None;
         }
 
@@ -1161,5 +1507,116 @@ mod minimal_mode_tests {
             .map(|cell| cell.symbol())
             .collect();
         assert!(!content.contains("相关推荐"));
+    }
+
+    fn sample_folders() -> Vec<FavoriteFolder> {
+        vec![
+            FavoriteFolder {
+                id: 101,
+                title: "默认收藏夹".to_string(),
+                media_count: Some(12),
+                fav_state: Some(1),
+                attr: Some(0),
+                ..Default::default()
+            },
+            FavoriteFolder {
+                id: 202,
+                title: "技术学习".to_string(),
+                media_count: Some(5),
+                fav_state: Some(0),
+                attr: Some(22),
+                ..Default::default()
+            },
+            FavoriteFolder {
+                id: 303,
+                title: "私密收藏".to_string(),
+                media_count: Some(1),
+                fav_state: Some(0),
+                attr: Some(23),
+                ..Default::default()
+            },
+        ]
+    }
+
+    #[test]
+    fn favorite_picker_opens_computes_diff_and_submits() {
+        let mut page = VideoDetailPage::new("BV1fav".into(), 42);
+        let keys = Keybindings::default();
+
+        // Press 'f' to open picker.
+        let action = page.handle_input(KeyCode::Char('f'), &keys);
+        assert!(matches!(
+            action,
+            Some(AppAction::OpenFavoritePicker { aid: 42, .. })
+        ));
+        assert_eq!(
+            page.favorite_picker.as_ref().map(|p| &p.state),
+            Some(&FavoritePickerState::Loading)
+        );
+
+        // Apply loaded folders: 101 pre-checked, 202 & 303 unchecked.
+        page.apply_favorite_picker_loaded(sample_folders());
+        let picker = page.favorite_picker.as_ref().unwrap();
+        assert_eq!(picker.state, FavoritePickerState::Ready);
+        assert!(picker.selected.contains(&101));
+        assert!(!picker.selected.contains(&202));
+
+        // Uncheck 101, move down to 202, check 202, press Enter.
+        page.handle_input(KeyCode::Char(' '), &keys);
+        page.handle_input(KeyCode::Down, &keys);
+        page.handle_input(KeyCode::Char(' '), &keys);
+        let submit = page.handle_input(KeyCode::Enter, &keys);
+        match submit {
+            Some(AppAction::SubmitFavoriteDeal {
+                aid,
+                add_media_ids,
+                del_media_ids,
+            }) => {
+                assert_eq!(aid, 42);
+                assert_eq!(add_media_ids, vec![202]);
+                assert_eq!(del_media_ids, vec![101]);
+            }
+            other => panic!("expected SubmitFavoriteDeal, got {other:?}"),
+        }
+        assert_eq!(
+            page.favorite_picker.as_ref().unwrap().state,
+            FavoritePickerState::Submitting
+        );
+
+        // Submit failure exits Submitting, keeps checkbox state, and shows error.
+        page.apply_favorite_deal_error("网络超时".to_string());
+        let picker = page.favorite_picker.as_ref().unwrap();
+        assert_eq!(picker.state, FavoritePickerState::Ready);
+        assert!(picker.selected.contains(&202));
+        assert!(!picker.selected.contains(&101));
+        assert_eq!(picker.submit_error.as_deref(), Some("网络超时"));
+    }
+
+    #[test]
+    fn favorite_picker_no_change_enter_closes_without_request() {
+        let mut page = VideoDetailPage::new("BV1fav".into(), 42);
+        let keys = Keybindings::default();
+        page.handle_input(KeyCode::Char('f'), &keys);
+        page.apply_favorite_picker_loaded(sample_folders());
+
+        let action = page.handle_input(KeyCode::Enter, &keys);
+        assert!(matches!(action, Some(AppAction::None)));
+        assert!(page.favorite_picker.is_none());
+    }
+
+    #[test]
+    fn favorite_picker_esc_and_load_error_exit_cleanly() {
+        let mut page = VideoDetailPage::new("BV1fav".into(), 42);
+        let keys = Keybindings::default();
+        page.handle_input(KeyCode::Char('f'), &keys);
+        page.apply_favorite_picker_error("账号未登录".to_string());
+        assert_eq!(
+            page.favorite_picker.as_ref().unwrap().state,
+            FavoritePickerState::Error("账号未登录".to_string())
+        );
+
+        let action = page.handle_input(KeyCode::Esc, &keys);
+        assert!(matches!(action, Some(AppAction::None)));
+        assert!(page.favorite_picker.is_none());
     }
 }

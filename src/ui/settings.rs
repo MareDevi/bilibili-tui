@@ -137,6 +137,8 @@ impl SettingsPage {
             // Dynamic page
             ("上一UP", &self.keybindings.up_prev),
             ("下一UP", &self.keybindings.up_next),
+            // Favorite
+            ("收藏", &self.keybindings.favorite),
         ]
     }
 }

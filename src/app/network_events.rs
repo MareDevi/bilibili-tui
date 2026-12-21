@@ -421,19 +421,33 @@ impl App {
             }
             network::NetworkEvent::FavoritePickerLoaded {
                 req_id,
-                aid: _,
-                folders: _,
+                aid,
+                folders,
             } => {
-                let _ = self.is_latest_request("favorite_picker", req_id);
+                if !self.is_latest_request("favorite_picker", req_id) {
+                    return;
+                }
+                if let Page::VideoDetail(page) = &mut self.current_page
+                    && page.aid == aid
+                {
+                    page.apply_favorite_picker_loaded(folders);
+                }
             }
             network::NetworkEvent::FavoriteDealSubmitted {
                 req_id,
-                aid: _,
+                aid,
                 add_media_ids: _,
                 del_media_ids: _,
                 data: _,
             } => {
-                let _ = self.is_latest_request("favorite_mutation", req_id);
+                if !self.is_latest_request("favorite_mutation", req_id) {
+                    return;
+                }
+                if let Page::VideoDetail(page) = &mut self.current_page
+                    && page.aid == aid
+                {
+                    page.apply_favorite_deal_submitted();
+                }
             }
             network::NetworkEvent::FavoriteFolderInfoLoaded { req_id, info: _ } => {
                 let _ = self.is_latest_request("favorite_folder_info", req_id);
@@ -664,12 +678,10 @@ impl App {
                         page.set_error(format!("收藏操作失败: {error}"));
                     }
                     (Page::VideoDetail(page), "favorite_picker") => {
-                        page.loading = false;
-                        page.error_message = Some(format!("加载收藏夹列表失败: {error}"));
+                        page.apply_favorite_picker_error(format!("加载收藏夹列表失败: {error}"));
                     }
                     (Page::VideoDetail(page), "favorite_mutation") => {
-                        page.loading = false;
-                        page.error_message = Some(format!("收藏操作失败: {error}"));
+                        page.apply_favorite_deal_error(format!("收藏操作失败: {error}"));
                     }
                     (Page::DynamicDetail(page), "dynamic_detail") => {
                         page.error_message = Some(format!("加载动态详情失败: {}", error));
