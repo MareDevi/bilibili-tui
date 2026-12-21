@@ -82,6 +82,27 @@ pub enum AppAction {
     LoadMoreFavoriteResources,
     SelectFavoriteSource(FavoriteSource),
     LoadMoreFavorites,
+    OpenFavoritePicker {
+        aid: i64,
+        title: String,
+    },
+    SubmitFavoriteDeal {
+        aid: i64,
+        add_media_ids: Vec<i64>,
+        del_media_ids: Vec<i64>,
+    },
+    CreateFavoriteFolder {
+        title: String,
+        intro: String,
+        privacy: bool,
+    },
+    LoadFavoriteFolderInfo(i64),
+    EditFavoriteFolder {
+        media_id: i64,
+        title: String,
+        intro: String,
+        privacy: bool,
+    },
     /// Open dynamic detail page for image/text dynamics (dynamic_id)
     OpenDynamicDetail(String),
     /// Go back to previous page

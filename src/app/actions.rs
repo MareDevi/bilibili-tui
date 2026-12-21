@@ -13,6 +13,12 @@ impl App {
         "该功能需要登录，请前往设置页登录".to_string()
     }
 
+    fn logged_in_mid(&self) -> Option<i64> {
+        self.credentials
+            .as_ref()
+            .and_then(|creds| creds.dede_user_id.parse::<i64>().ok())
+    }
+
     fn apply_login_required_hint(&mut self) {
         let msg = Self::login_required_message();
         match &mut self.current_page {
@@ -29,6 +35,7 @@ impl App {
                 page.error_message = Some(msg);
                 page.loading = false;
             }
+            Page::Favorites(page) => page.set_error(msg),
             _ => {}
         }
     }
@@ -476,6 +483,82 @@ impl App {
                         page: next_page,
                     });
                 }
+            }
+            AppAction::OpenFavoritePicker { aid, title: _ } => {
+                let Some(owner_mid) = self.logged_in_mid() else {
+                    self.apply_login_required_hint();
+                    return;
+                };
+                let req_id = self.next_request_id("favorite_picker");
+                self.send_network_command(network::NetworkCommand::LoadFavoritePicker {
+                    req_id,
+                    owner_mid,
+                    aid,
+                });
+            }
+            AppAction::SubmitFavoriteDeal {
+                aid,
+                add_media_ids,
+                del_media_ids,
+            } => {
+                if self.logged_in_mid().is_none() {
+                    self.apply_login_required_hint();
+                    return;
+                }
+                let req_id = self.next_request_id("favorite_mutation");
+                self.send_network_command(network::NetworkCommand::SubmitFavoriteDeal {
+                    req_id,
+                    aid,
+                    add_media_ids,
+                    del_media_ids,
+                });
+            }
+            AppAction::CreateFavoriteFolder {
+                title,
+                intro,
+                privacy,
+            } => {
+                if self.logged_in_mid().is_none() {
+                    self.apply_login_required_hint();
+                    return;
+                }
+                let req_id = self.next_request_id("favorite_mutation");
+                self.send_network_command(network::NetworkCommand::CreateFavoriteFolder {
+                    req_id,
+                    title,
+                    intro,
+                    privacy,
+                });
+            }
+            AppAction::LoadFavoriteFolderInfo(media_id) => {
+                if self.logged_in_mid().is_none() {
+                    self.apply_login_required_hint();
+                    return;
+                }
+                let req_id = self.next_request_id("favorite_folder_info");
+                self.send_network_command(network::NetworkCommand::LoadFavoriteFolderInfo {
+                    req_id,
+                    media_id,
+                });
+            }
+            AppAction::EditFavoriteFolder {
+                media_id,
+                title,
+                intro,
+                privacy,
+            } => {
+                if self.logged_in_mid().is_none() {
+                    self.apply_login_required_hint();
+                    return;
+                }
+                let req_id = self.next_request_id("favorite_mutation");
+                self.send_network_command(network::NetworkCommand::EditFavoriteFolder {
+                    req_id,
+                    media_id,
+                    title,
+                    intro,
+                    privacy,
+                });
             }
             AppAction::OpenDynamicDetail(dynamic_id) => {
                 self.save_previous_page();

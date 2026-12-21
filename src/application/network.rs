@@ -9,8 +9,9 @@ use crate::api::{
     dynamic::DynamicItem,
     dynamic::UpListItem,
     favorite::{
-        CollectedFolder, FavoriteFolder, FavoriteOrder, FavoriteResourceData, FavoriteSource,
-        SeasonArchivesData, WatchLaterData,
+        CollectedFolder, FavoriteDealData, FavoriteFolder, FavoriteFolderMutationData,
+        FavoriteInfo, FavoriteOrder, FavoriteResourceData, FavoriteSource, SeasonArchivesData,
+        WatchLaterData,
     },
     history::{HistoryCursor, HistoryData, HistoryKey},
     live::LiveRoom,
@@ -132,6 +133,34 @@ pub enum NetworkCommand {
         req_id: u64,
         source: FavoriteSource,
         page: i32,
+    },
+    LoadFavoritePicker {
+        req_id: u64,
+        owner_mid: i64,
+        aid: i64,
+    },
+    SubmitFavoriteDeal {
+        req_id: u64,
+        aid: i64,
+        add_media_ids: Vec<i64>,
+        del_media_ids: Vec<i64>,
+    },
+    LoadFavoriteFolderInfo {
+        req_id: u64,
+        media_id: i64,
+    },
+    CreateFavoriteFolder {
+        req_id: u64,
+        title: String,
+        intro: String,
+        privacy: bool,
+    },
+    EditFavoriteFolder {
+        req_id: u64,
+        media_id: i64,
+        title: String,
+        intro: String,
+        privacy: bool,
     },
     LoadDynamicDetail {
         req_id: u64,
@@ -297,6 +326,30 @@ pub enum NetworkEvent {
         page: i32,
         data: SeasonArchivesData,
     },
+    FavoritePickerLoaded {
+        req_id: u64,
+        aid: i64,
+        folders: Vec<FavoriteFolder>,
+    },
+    FavoriteDealSubmitted {
+        req_id: u64,
+        aid: i64,
+        add_media_ids: Vec<i64>,
+        del_media_ids: Vec<i64>,
+        data: FavoriteDealData,
+    },
+    FavoriteFolderInfoLoaded {
+        req_id: u64,
+        info: FavoriteInfo,
+    },
+    FavoriteFolderCreated {
+        req_id: u64,
+        folder: FavoriteFolderMutationData,
+    },
+    FavoriteFolderEdited {
+        req_id: u64,
+        folder: FavoriteFolderMutationData,
+    },
     DynamicDetailLoaded {
         req_id: u64,
         dynamic_id: String,
@@ -405,6 +458,11 @@ impl NetworkCommand {
             Self::LoadFavoriteResources { .. }
             | Self::LoadFavoritesInit { .. }
             | Self::LoadFavoritesContent { .. } => "favorites",
+            Self::LoadFavoritePicker { .. } => "favorite_picker",
+            Self::LoadFavoriteFolderInfo { .. } => "favorite_folder_info",
+            Self::SubmitFavoriteDeal { .. }
+            | Self::CreateFavoriteFolder { .. }
+            | Self::EditFavoriteFolder { .. } => "favorite_mutation",
             Self::BuildUpPlaylist { .. } | Self::BuildFavoritePlaylist { .. } => "playlist",
             Self::CancelPending => "cancel",
             Self::LoadHotwords { .. } | Self::Search { .. } => "search",
@@ -722,6 +780,70 @@ async fn handle_command(api_client: Arc<ApiClient>, command: NetworkCommand) -> 
                 },
                 Err(error) => failed(req_id, "favorites_content", error),
             },
+        },
+        NetworkCommand::LoadFavoritePicker {
+            req_id,
+            owner_mid,
+            aid,
+        } => match api_client
+            .get_favorite_folders_for_video(owner_mid, aid)
+            .await
+        {
+            Ok(folders) => NetworkEvent::FavoritePickerLoaded {
+                req_id,
+                aid,
+                folders,
+            },
+            Err(error) => failed(req_id, "favorite_picker", error),
+        },
+        NetworkCommand::SubmitFavoriteDeal {
+            req_id,
+            aid,
+            add_media_ids,
+            del_media_ids,
+        } => match api_client
+            .deal_favorite_resource(aid, &add_media_ids, &del_media_ids)
+            .await
+        {
+            Ok(data) => NetworkEvent::FavoriteDealSubmitted {
+                req_id,
+                aid,
+                add_media_ids,
+                del_media_ids,
+                data,
+            },
+            Err(error) => failed(req_id, "favorite_mutation", error),
+        },
+        NetworkCommand::LoadFavoriteFolderInfo { req_id, media_id } => {
+            match api_client.get_favorite_folder_info(media_id).await {
+                Ok(info) => NetworkEvent::FavoriteFolderInfoLoaded { req_id, info },
+                Err(error) => failed(req_id, "favorite_folder_info", error),
+            }
+        }
+        NetworkCommand::CreateFavoriteFolder {
+            req_id,
+            title,
+            intro,
+            privacy,
+        } => match api_client
+            .create_favorite_folder(&title, &intro, privacy)
+            .await
+        {
+            Ok(folder) => NetworkEvent::FavoriteFolderCreated { req_id, folder },
+            Err(error) => failed(req_id, "favorite_mutation", error),
+        },
+        NetworkCommand::EditFavoriteFolder {
+            req_id,
+            media_id,
+            title,
+            intro,
+            privacy,
+        } => match api_client
+            .edit_favorite_folder(media_id, &title, &intro, privacy)
+            .await
+        {
+            Ok(folder) => NetworkEvent::FavoriteFolderEdited { req_id, folder },
+            Err(error) => failed(req_id, "favorite_mutation", error),
         },
         NetworkCommand::LoadDynamicInit {
             req_id,

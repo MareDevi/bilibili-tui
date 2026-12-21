@@ -1249,4 +1249,83 @@ mod tests {
             _ => panic!("expected restored search page"),
         }
     }
+
+    #[tokio::test]
+    async fn unauthenticated_favorite_actions_exit_loading_without_dispatching() {
+        let (mut app, cmd_rx) = minimal_app();
+        app.credentials = None;
+        let mut detail = VideoDetailPage::new("BV1test".to_string(), 100);
+        detail.loading = true;
+        app.current_page = Page::VideoDetail(Box::new(detail));
+
+        app.handle_action(AppAction::OpenFavoritePicker {
+            aid: 100,
+            title: "demo".to_string(),
+        })
+        .await;
+
+        assert!(cmd_rx.try_recv().is_err());
+        match &app.current_page {
+            Page::VideoDetail(page) => {
+                assert!(!page.loading);
+                assert!(
+                    page.error_message
+                        .as_deref()
+                        .is_some_and(|msg| msg.contains("登录"))
+                );
+            }
+            _ => panic!("expected video detail page"),
+        }
+    }
+
+    #[tokio::test]
+    async fn favorite_write_events_ignore_stale_req_id_and_recover_from_failure() {
+        let (mut app, _cmd_rx) = minimal_app();
+        let (event_tx, event_rx) = std::sync::mpsc::channel();
+        app.network_event_rx = event_rx;
+        let mut favorites = FavoritesPage::new(42);
+        favorites.loading = true;
+        app.current_page = Page::Favorites(favorites);
+
+        let stale_req = app.next_request_id("favorite_mutation");
+        let latest_req = app.next_request_id("favorite_mutation");
+
+        // Stale created event must be ignored.
+        event_tx
+            .send(NetworkEvent::FavoriteFolderCreated {
+                req_id: stale_req,
+                folder: crate::api::favorite::FavoriteFolderMutationData {
+                    id: 999,
+                    title: "过期收藏夹".to_string(),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        app.drain_network_events();
+        match &app.current_page {
+            Page::Favorites(page) => assert!(page.created.is_empty()),
+            _ => panic!("expected favorites page"),
+        }
+
+        // Latest failure event exits loading and records error.
+        event_tx
+            .send(NetworkEvent::RequestFailed {
+                req_id: latest_req,
+                target: "favorite_mutation",
+                error: "访问权限不足 (code -403)".to_string(),
+            })
+            .unwrap();
+        app.drain_network_events();
+        match &app.current_page {
+            Page::Favorites(page) => {
+                assert!(!page.loading);
+                assert!(
+                    page.error
+                        .as_deref()
+                        .is_some_and(|msg| msg.contains("访问权限不足"))
+                );
+            }
+            _ => panic!("expected favorites page"),
+        }
+    }
 }
