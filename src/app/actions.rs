@@ -39,7 +39,7 @@ impl App {
                 page.error_message = Some(msg);
                 page.loading = false;
             }
-            Page::Favorites(page) => page.set_error(msg),
+            Page::Favorites(page) => page.apply_auth_required(msg),
             _ => {}
         }
     }

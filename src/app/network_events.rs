@@ -427,48 +427,50 @@ impl App {
                 if !self.is_latest_request("favorite_picker", req_id) {
                     return;
                 }
-                if let Page::VideoDetail(page) = &mut self.current_page
-                    && page.aid == aid
-                {
-                    page.apply_favorite_picker_loaded(folders);
+                match &mut self.current_page {
+                    Page::VideoDetail(page) if page.aid == aid => {
+                        page.apply_favorite_picker_loaded(folders);
+                    }
+                    Page::Favorites(page) => {
+                        page.apply_favorite_picker_loaded(folders);
+                    }
+                    _ => {}
                 }
             }
             network::NetworkEvent::FavoriteDealSubmitted {
                 req_id,
                 aid,
-                add_media_ids: _,
-                del_media_ids: _,
+                add_media_ids,
+                del_media_ids,
                 data: _,
             } => {
                 if !self.is_latest_request("favorite_mutation", req_id) {
                     return;
                 }
-                if let Page::VideoDetail(page) = &mut self.current_page
-                    && page.aid == aid
-                {
-                    page.apply_favorite_deal_submitted();
+                match &mut self.current_page {
+                    Page::VideoDetail(page) if page.aid == aid => {
+                        page.apply_favorite_deal_submitted();
+                    }
+                    Page::Favorites(page) => {
+                        page.apply_favorite_deal_submitted(aid, &add_media_ids, &del_media_ids);
+                    }
+                    _ => {}
                 }
             }
-            network::NetworkEvent::FavoriteFolderInfoLoaded { req_id, info: _ } => {
-                let _ = self.is_latest_request("favorite_folder_info", req_id);
+            network::NetworkEvent::FavoriteFolderInfoLoaded { req_id, info } => {
+                if !self.is_latest_request("favorite_folder_info", req_id) {
+                    return;
+                }
+                if let Page::Favorites(favorites) = &mut self.current_page {
+                    favorites.apply_folder_info_loaded(info);
+                }
             }
             network::NetworkEvent::FavoriteFolderCreated { req_id, folder } => {
                 if !self.is_latest_request("favorite_mutation", req_id) {
                     return;
                 }
                 if let Page::Favorites(favorites) = &mut self.current_page {
-                    favorites
-                        .created
-                        .push(crate::api::favorite::FavoriteFolder {
-                            id: folder.id,
-                            fid: folder.fid,
-                            mid: folder.mid.unwrap_or(favorites.mid),
-                            title: folder.title,
-                            media_count: folder.media_count.or(Some(0)),
-                            fav_state: None,
-                            attr: folder.attr,
-                        });
-                    favorites.error = None;
+                    favorites.apply_folder_created(folder);
                 }
             }
             network::NetworkEvent::FavoriteFolderEdited { req_id, folder } => {
@@ -476,26 +478,7 @@ impl App {
                     return;
                 }
                 if let Page::Favorites(favorites) = &mut self.current_page {
-                    if let Some(existing) = favorites
-                        .created
-                        .iter_mut()
-                        .find(|item| item.id == folder.id)
-                    {
-                        existing.title = folder.title.clone();
-                        if folder.attr.is_some() {
-                            existing.attr = folder.attr;
-                        }
-                        if folder.media_count.is_some() {
-                            existing.media_count = folder.media_count;
-                        }
-                    }
-                    if let crate::api::favorite::FavoriteSource::Created { media_id, title } =
-                        &mut favorites.active_source
-                        && *media_id == folder.id
-                    {
-                        *title = folder.title;
-                    }
-                    favorites.error = None;
+                    favorites.apply_folder_edited(folder);
                 }
             }
             network::NetworkEvent::DynamicDetailLoaded {
@@ -669,13 +652,13 @@ impl App {
                         page.set_error(format!("加载收藏失败: {error}"));
                     }
                     (Page::Favorites(page), "favorite_picker") => {
-                        page.set_error(format!("加载收藏夹列表失败: {error}"));
+                        page.apply_favorite_picker_error(format!("加载收藏夹列表失败: {error}"));
                     }
                     (Page::Favorites(page), "favorite_folder_info") => {
-                        page.set_error(format!("加载收藏夹详情失败: {error}"));
+                        page.apply_folder_info_error(format!("加载收藏夹详情失败: {error}"));
                     }
                     (Page::Favorites(page), "favorite_mutation") => {
-                        page.set_error(format!("收藏操作失败: {error}"));
+                        page.apply_favorite_mutation_error(format!("收藏操作失败: {error}"));
                     }
                     (Page::VideoDetail(page), "favorite_picker") => {
                         page.apply_favorite_picker_error(format!("加载收藏夹列表失败: {error}"));
